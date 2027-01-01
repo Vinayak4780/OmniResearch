@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from app.config.settings import Settings
+from app.evaluation.retrieval import retrieval_metrics
 from app.providers.base import Task
 from app.providers.registry import RouteConfig
 from app.services.ingestion.service import IngestionService, UploadRejected
@@ -131,6 +132,49 @@ async def test_hybrid_retrieval_and_filters(svc):
     assert bm.chunks[0].document_id == ids["synthetic_quantization.pdf"]
     filtered = await r.search("throughput", k=10, document_ids=[ids["synthetic_quantization.pdf"]])
     assert filtered.chunks and all(c.document_id == ids["synthetic_quantization.pdf"] for c in filtered.chunks)
+
+
+async def test_synthetic_retrieval_benchmark(svc):
+    await _ingest_all(svc["ingestion"])
+    cases = [
+        ("paged KV cache memory fragmentation", "synthetic_kvcache.pdf"),
+        ("continuous batching throughput requests per second", "synthetic_kvcache.pdf"),
+        ("KV cache fixed blocks of sixteen tokens", "synthetic_kvcache.pdf"),
+        ("maximum batch size with paged attention", "synthetic_kvcache.pdf"),
+        ("weight-only quantization WikiText perplexity", "synthetic_quantization.pdf"),
+        ("INT4 group size 128 weight memory", "synthetic_quantization.pdf"),
+        ("calibration sequences and FP16 scales", "synthetic_quantization.pdf"),
+        ("INT3 perplexity quality tradeoff", "synthetic_quantization.pdf"),
+        ("fused attention speedup at sequence length 4096", "synthetic_attention_scanned.pdf"),
+        ("on-chip SRAM avoid writing attention matrix to HBM", "synthetic_attention_scanned.pdf"),
+        ("scanned memo speedup over unfused baseline", "synthetic_attention_scanned.pdf"),
+        ("uniform output lengths workload batching", "synthetic_attention_scanned.pdf"),
+    ]
+    rankings = []
+    for query, _ in cases:
+        result = await svc["retriever"].search(query, k=5, mode="hybrid", rerank=False)
+        rankings.append([chunk.filename for chunk in result.chunks])
+
+    case_results = [
+        {
+            "query": query,
+            "relevant_document": expected,
+            "ranked_documents": ranking,
+        }
+        for (query, expected), ranking in zip(cases, rankings)
+    ]
+    metrics = retrieval_metrics(
+        rankings,
+        [{expected_filename} for _, expected_filename in cases],
+        k=5,
+    )
+    print(
+        "OMNI_SYNTHETIC_RETRIEVAL_BENCHMARK "
+        + json.dumps({"metrics": metrics, "queries": case_results}, sort_keys=True)
+    )
+    assert metrics["queries"] == len(cases)
+    assert 0.0 <= metrics["mrr"] <= 1.0
+    assert 0.0 <= metrics["hit_rate_at_5"] <= 1.0
 
 
 async def test_reranking_through_route(svc, registry):
