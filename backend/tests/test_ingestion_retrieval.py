@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import platform
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -21,6 +25,7 @@ from app.services.retrieval.vector_store import VectorStore
 from tests import fakes
 
 CORPUS = Path(__file__).resolve().parent / "data" / "corpus"
+RETRIEVAL_DATASET = Path(__file__).resolve().parents[1] / "evaluation" / "datasets" / "synthetic_retrieval_v1.json"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -134,47 +139,123 @@ async def test_hybrid_retrieval_and_filters(svc):
     assert filtered.chunks and all(c.document_id == ids["synthetic_quantization.pdf"] for c in filtered.chunks)
 
 
-async def test_synthetic_retrieval_benchmark(svc):
-    await _ingest_all(svc["ingestion"])
-    cases = [
-        ("paged KV cache memory fragmentation", "synthetic_kvcache.pdf"),
-        ("continuous batching throughput requests per second", "synthetic_kvcache.pdf"),
-        ("KV cache fixed blocks of sixteen tokens", "synthetic_kvcache.pdf"),
-        ("maximum batch size with paged attention", "synthetic_kvcache.pdf"),
-        ("weight-only quantization WikiText perplexity", "synthetic_quantization.pdf"),
-        ("INT4 group size 128 weight memory", "synthetic_quantization.pdf"),
-        ("calibration sequences and FP16 scales", "synthetic_quantization.pdf"),
-        ("INT3 perplexity quality tradeoff", "synthetic_quantization.pdf"),
-        ("fused attention speedup at sequence length 4096", "synthetic_attention_scanned.pdf"),
-        ("on-chip SRAM avoid writing attention matrix to HBM", "synthetic_attention_scanned.pdf"),
-        ("scanned memo speedup over unfused baseline", "synthetic_attention_scanned.pdf"),
-        ("uniform output lengths workload batching", "synthetic_attention_scanned.pdf"),
-    ]
-    rankings = []
-    for query, _ in cases:
-        result = await svc["retriever"].search(query, k=5, mode="hybrid", rerank=False)
-        rankings.append([chunk.filename for chunk in result.chunks])
+@pytest.mark.benchmark
+async def test_synthetic_retrieval_benchmark(svc, registry):
+    import datetime
 
-    case_results = [
-        {
-            "query": query,
-            "relevant_document": expected,
-            "ranked_documents": ranking,
-        }
-        for (query, expected), ranking in zip(cases, rankings)
+    await _ingest_all(svc["ingestion"])
+    dataset_bytes = RETRIEVAL_DATASET.read_bytes()
+    dataset = json.loads(dataset_bytes)
+    queries = dataset["queries"]
+    assert len(queries) == 50 and len({q["id"] for q in queries}) == 50
+    known_docs = set(dataset["documents"])
+    assert all(q["relevant_documents"] and set(q["relevant_documents"]) <= known_docs for q in queries)
+
+    methods = [
+        ("dense", "dense", False),
+        ("hybrid", "hybrid", False),
+        ("hybrid_reranked_lexical", "hybrid", True),
     ]
-    metrics = retrieval_metrics(
-        rankings,
-        [{expected_filename} for _, expected_filename in cases],
-        k=5,
-    )
-    print(
-        "OMNI_SYNTHETIC_RETRIEVAL_BENCHMARK "
-        + json.dumps({"metrics": metrics, "queries": case_results}, sort_keys=True)
-    )
-    assert metrics["queries"] == len(cases)
-    assert 0.0 <= metrics["mrr"] <= 1.0
-    assert 0.0 <= metrics["hit_rate_at_5"] <= 1.0
+    registry.create("benchmark-lexical-reranker", "local_lexical_rerank", {}, provider_id="benchmark-lexical-reranker")
+    all_results = {}
+    query_rows = {q["id"]: {"query": q["query"], "relevant_documents": q["relevant_documents"]} for q in queries}
+    for name, mode, rerank in methods:
+        registry.set_route(
+            RouteConfig(task=Task.RERANKING, provider_ids=["benchmark-lexical-reranker"] if rerank else [])
+        )
+        rankings = []
+        elapsed_ms = []
+        for item in queries:
+            started = time.perf_counter()
+            result = await svc["retriever"].search(item["query"], k=100, mode=mode, rerank=rerank)
+            elapsed_ms.append((time.perf_counter() - started) * 1000)
+            if rerank:
+                assert result.reranked, result.warnings
+            ranking = list(dict.fromkeys(chunk.filename for chunk in result.chunks))
+            rankings.append(ranking)
+            query_rows[item["id"]][name] = ranking
+            query_rows[item["id"]][f"{name}_warnings"] = result.warnings
+            query_rows[item["id"]][f"{name}_reranked"] = result.reranked
+        relevant = [set(q["relevant_documents"]) for q in queries]
+        metrics = retrieval_metrics(rankings, relevant, k=5)
+        metrics["hit_rate_at_1"] = retrieval_metrics(rankings, relevant, k=1)["hit_rate_at_1"]
+        all_results[name] = {
+            "retrieval_mode": mode,
+            "reranker": "local_lexical_rerank" if rerank else None,
+            "metrics": metrics,
+            "latency_ms": {
+                "mean": sum(elapsed_ms) / len(elapsed_ms),
+                "p50": sorted(elapsed_ms)[len(elapsed_ms) // 2],
+                "p95": sorted(elapsed_ms)[min(len(elapsed_ms) - 1, int(len(elapsed_ms) * 0.95))],
+            },
+        }
+        assert metrics["queries"] == 50
+        assert 0.0 <= metrics["mrr"] <= 1.0
+        assert 0.0 <= metrics["hit_rate_at_5"] <= 1.0
+
+    report = {
+        "schema_version": 1,
+        "evaluation": "synthetic_retrieval",
+        "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "dataset": {"name": dataset["name"], "version": dataset["version"], "sha256": hashlib.sha256(dataset_bytes).hexdigest()},
+        "corpus": {"kind": "synthetic", "documents": dataset["documents"], "document_count": len(dataset["documents"])},
+        "runtime": {"python": sys.version.split()[0], "platform": platform.platform()},
+        "latency_scope": "In-process Retriever.search() time per query; excludes HTTP/API overhead and corpus ingestion.",
+        "providers": {"embedding": "fake_embed (deterministic)", "reranking": "local_lexical_rerank (deterministic)"},
+        "results": all_results,
+        "queries": list(query_rows.values()),
+        "limitations": ["Synthetic three-document corpus; not evidence of real-corpus quality.", "The reranked condition uses lexical reranking, not the optional neural cross-encoder."],
+    }
+    output = os.environ.get("OMNI_EVALUATION_OUTPUT")
+    if output:
+        output_path = Path(output)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print("OMNI_SYNTHETIC_RETRIEVAL_BENCHMARK " + json.dumps({k: v for k, v in report.items() if k != "queries"}, sort_keys=True))
+
+
+@pytest.mark.benchmark
+@pytest.mark.skipif(os.environ.get("OMNI_PERF_TESTS") != "1", reason="set OMNI_PERF_TESTS=1 to run the 1,000-page benchmark")
+async def test_ingestion_1000_page_benchmark(svc, db):
+    import datetime
+    import pymupdf
+
+    page_count = 1000
+    pdf = pymupdf.open()
+    for page_no in range(page_count):
+        page = pdf.new_page()
+        page.insert_text((60, 80), f"Synthetic load-test page {page_no + 1}. Reproducible ingestion benchmark content.")
+    data = pdf.tobytes()
+    pdf.close()
+
+    started = time.perf_counter()
+    queued = svc["ingestion"].submit(data, "synthetic_1000_page_load_test.pdf")
+    await svc["ingestion"].wait_idle(600)
+    elapsed_s = time.perf_counter() - started
+    document = db.one("SELECT * FROM documents WHERE id=?", (queued["document"]["id"],))
+    extracted_pages = db.one("SELECT COUNT(*) AS n FROM pages WHERE document_id=?", (document["id"],))["n"]
+    report = {
+        "schema_version": 1,
+        "evaluation": "synthetic_ingestion_scale",
+        "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "runtime": {"python": sys.version.split()[0], "platform": platform.platform()},
+        "input": {"pages": page_count, "bytes": len(data), "parser": "PyMuPDF", "ocr": "not required"},
+        "timing_scope": "PDF validation, parsing, chunking, and indexing; excludes test PDF generation.",
+        "outcome": {"status": document["status"], "pages_extracted": extracted_pages, "page_success_rate": extracted_pages / page_count},
+        "elapsed_seconds": elapsed_s,
+        "pages_per_second": extracted_pages / elapsed_s if elapsed_s else None,
+        "chunks_created": db.one("SELECT COUNT(*) AS n FROM chunks WHERE document_id=?", (document["id"],))["n"],
+        "providers": {"embedding": "fake_embed (deterministic)"},
+        "limitations": ["Synthetic text-only pages; does not measure Docling, OCR, or production hardware performance."],
+    }
+    output = os.environ.get("OMNI_INGESTION_BENCHMARK_OUTPUT") or os.environ.get("OMNI_EVALUATION_OUTPUT")
+    if output:
+        output_path = Path(output)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print("OMNI_1000_PAGE_INGESTION_BENCHMARK " + json.dumps(report, sort_keys=True))
+    assert document["page_count"] == page_count and document["status"] == "ready"
+    assert extracted_pages == page_count and report["outcome"]["page_success_rate"] == 1.0
 
 
 async def test_reranking_through_route(svc, registry):

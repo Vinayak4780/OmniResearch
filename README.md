@@ -170,6 +170,7 @@ exponential backoff + full jitter (honouring `Retry-After`), concurrency limits,
 providers that support the task's capability, and for embeddings only to providers producing the *identical* vector
 space (see below). Every call is recorded with latency, outcome, tokens, cost (when pricing is configured) and whether it
 was a fallback; the Health tab shows p50/p95 latency, failure rates, circuit state and recent failures.
+These latency percentiles describe provider calls, not end-to-end HTTP endpoint latency.
 
 ## Architecture
 
@@ -196,37 +197,6 @@ backend/tests/data/     synthetic test PDFs and their generator (make_corpus.py)
 
 Grep check for the architectural rule: no module under `agents/`, `services/` or `api/` imports a vendor SDK or names a
 vendor endpoint; vendor wire formats exist only inside `providers/*` adapters.
-
-## Resume-ready project highlights
-
-Use or adapt these claims; they describe implemented scope, not unmeasured outcomes:
-
-- Built a local-first research application with a 14-node LangGraph workflow,
-  parallel local-document and web-research branches, bounded follow-up retrieval,
-  and SQLite checkpointing for job recovery.
-- Implemented hybrid retrieval combining dense vectors and BM25 with Reciprocal
-  Rank Fusion, optional provider-routed reranking, and guarded embedding-index
-  migration with rollback.
-- Implemented deterministic citation checks for evidence provenance, source
-  excerpts and claim numbers, plus optional model-based semantic verdicts.
-  Semantic verification is a model judgment, not proof.
-- Implemented web search and page extraction paths; live web research has not
-  been run, so present this as implemented, not live-validated.
-- Added Dockerfile and Docker Compose deployment configuration. The documented
-  local setup is the tested path; the Docker image has not been built on the
-  development machine.
-- Test snapshot reported for this checkout: 82 backend tests passed and 5 were
-  skipped before the latest graph-topology test was added. The 14-node graph
-  count is checked in [`backend/tests/test_evaluation.py`](backend/tests/test_evaluation.py);
-  investigation, retrieval and citation behavior also have automated tests in
-  [`backend/tests/test_agent.py`](backend/tests/test_agent.py) and
-  [`backend/tests/test_ingestion_retrieval.py`](backend/tests/test_ingestion_retrieval.py).
-  The 12-query retrieval benchmark uses three synthetic PDFs and fake providers;
-  it is not evidence of real-corpus retrieval quality or faithfulness.
-
-Do not claim 0.83 faithfulness, 90% verified claims, a 50-question evaluation,
-large-scale ingestion throughput, or Promptfoo attack rates without a reproducible
-dataset, harness and saved results.
 
 ### Ingestion
 
@@ -330,16 +300,50 @@ change requiring confirmation); full LangGraph investigations (fabricated claims
 contradictions, web evidence, prompt-injection resistance, provider swap without code changes, LLM fallback,
 cancellation, insufficient evidence); and the HTTP API including auth.
 
-The deterministic synthetic retrieval benchmark runs the real ingestion and retrieval pipeline with fake providers,
-then reports document-level MRR and Hit Rate@5 over 12 hand-labeled queries:
+The versioned synthetic retrieval set contains 50 hand-labeled questions over three generated PDFs. The benchmark runs
+the ingestion and retrieval pipeline with deterministic fake embeddings, compares dense, hybrid, and hybrid plus the
+local lexical reranker, and reports document-level MRR, Hit Rate@5, and query latency. Its JSON output includes the
+dataset hash, per-query rankings, and the exact methods/providers used:
 
 ```bash
 cd backend
-PYTHONUTF8=1 .venv/bin/python -m pytest -q -s tests/test_ingestion_retrieval.py::test_synthetic_retrieval_benchmark
+OMNI_EVALUATION_OUTPUT=evaluation/results/retrieval_v1.json PYTHONUTF8=1 .venv/bin/python -m pytest -q -s tests/test_ingestion_retrieval.py::test_synthetic_retrieval_benchmark
+# PowerShell:
+$env:OMNI_EVALUATION_OUTPUT = "evaluation\results\retrieval_v1.json"
+$env:PYTHONUTF8 = "1"
+.venv\Scripts\python.exe -m pytest -q -s tests/test_ingestion_retrieval.py::test_synthetic_retrieval_benchmark
 ```
 
-Its results measure retrieval on the three generated synthetic PDFs only. They are not real-corpus, live-embedding, or
-research-answer faithfulness scores; no performance target is implied.
+The benchmark dataset is [`backend/evaluation/datasets/synthetic_retrieval_v1.json`](backend/evaluation/datasets/synthetic_retrieval_v1.json).
+It measures only this three-document synthetic corpus; it is not evidence of real-corpus retrieval quality or an
+improvement target. Its reranked condition uses lexical reranking, not the optional neural cross-encoder.
+
+An opt-in 1,000-page, text-only ingestion benchmark records elapsed time, extracted-page success rate, and chunk count.
+It uses PyMuPDF and deterministic fake embeddings, so it does not represent Docling, OCR, or production hardware:
+
+```bash
+cd backend
+OMNI_PERF_TESTS=1 OMNI_INGESTION_BENCHMARK_OUTPUT=evaluation/results/ingestion_1000_pages.json PYTHONUTF8=1 .venv/bin/python -m pytest -q -s tests/test_ingestion_retrieval.py::test_ingestion_1000_page_benchmark
+```
+
+For model-based claim evaluation, [`backend/evaluation/datasets/synthetic_claims_v1.json`](backend/evaluation/datasets/synthetic_claims_v1.json)
+contains 25 labeled claim/excerpt pairs. With `OMNI_LIVE_TESTS=1` and the `OMNI_LIVE_CHAT_BASE_URL`,
+`OMNI_LIVE_CHAT_MODEL`, and `OMNI_LIVE_CHAT_KEY` variables configured as for the live-provider tests, run:
+
+```bash
+cd backend
+OMNI_LIVE_TESTS=1 OMNI_CLAIM_EVALUATION_OUTPUT=evaluation/results/claim_verification_live.json PYTHONUTF8=1 .venv/bin/python -m pytest -q -s tests/test_live.py::test_live_labeled_claim_verification
+```
+
+This saves each expected and returned verdict, rationale, confusion matrix, accuracy, macro-F1, per-class precision
+and recall, dataset hash, and model identity.
+Agreement with these synthetic labels is not a real-world faithfulness score. A live run is required to produce model
+results; deterministic unit tests only test the report plumbing.
+
+GitHub Actions runs backend and frontend tests, builds the slim Docker image, smoke-tests `/api/health`, and uploads
+the retrieval JSON report as a 30-day workflow artifact. Dispatching the workflow manually also runs and uploads the
+1,000-page ingestion report. The workflow configuration is not itself evidence that a run passed; check the Actions
+result for this revision.
 
 ## Results from real runs
 
@@ -359,6 +363,12 @@ verification: `nvidia/nemotron-3-ultra-550b-a55b`; planning, decomposition, rewr
 | Cross-source comparison | failed | 7 dimensions, 1 contradiction (23x vs 8x) found |
 | Claims verified / partially / unverified (+ interpretation) | 9 / 7 / 6 (+6) | 13 / 11 / 0 (+7) |
 | Semantic verification | unavailable | ran on all source claims |
+
+These were two runs of one comparison question over the three-document synthetic corpus, not a 50-question
+evaluation. The recorded summary says 13 of 24 source claims were fully verified, but the per-claim output and
+reproducible run artifact are not included in this repository; treat that count as an unverified historical note,
+not an evaluation result or a general faithfulness benchmark. Use the labeled claim evaluation above to create a
+reviewable run report.
 
 The first run exposed real-provider issues that mocks did not, all now fixed and covered by regression tests:
 reasoning models spend hidden tokens against `max_tokens` (structured calls now get ≥4096 tokens and retry with a larger
@@ -385,8 +395,8 @@ Not yet implemented / limitations:
 - OCR'd text has no bounding boxes, so the citation panel shows the page without a highlighted region for OCR evidence.
 - A follow-up chat request cannot be cancelled server-side once sent; the model call still completes and is billed.
 - `npm audit` reports advisories in dev tooling (vitest) and react-router 6; the fix requires react-router 7.
-- **Docker image** has not been built on the development machine (Docker daemon not running there); `docker compose
-  config` validates. The local (non-Docker) setup is the tested path.
+- **Docker image** has not been built on the development machine (Docker daemon not running there). CI now builds the
+  slim image and checks the health endpoint; verify the Actions run before claiming a successful container build.
 - PaddleOCR is slow on CPU without oneDNN (`enable_mkldnn` is off by default because paddlepaddle 3.3's CPU build
   crashes with it on; enable it if your build works). Docling's first run downloads layout models (~1–2 min).
 - PaddleOCR returns text lines, not table structure, for scanned tables.

@@ -1,12 +1,21 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from app.agents.graph import build_graph
 from app.agents.tools import ResearchDeps
+from app.evaluation.claims import evaluate_claims, save_evaluation_report
 from app.evaluation.retrieval import retrieval_metrics
+from app.providers.base import Task
+from app.providers.registry import RouteConfig
+from app.services.citations.validator import CitationValidator
+from tests import fakes
+
+CLAIM_DATASET = Path(__file__).resolve().parents[1] / "evaluation" / "datasets" / "synthetic_claims_v1.json"
 
 
 def test_research_graph_has_the_documented_14_nodes():
@@ -64,6 +73,32 @@ def test_retrieval_metrics_score_missing_relevant_documents_as_zero():
         "mrr": 0.0,
         "hit_rate_at_5": 0.0,
     }
+
+
+async def test_claim_evaluation_report_persists_per_claim_verdicts(registry, router, db, tmp_path):
+    dataset = json.loads(CLAIM_DATASET.read_text(encoding="utf-8"))
+    expected = {claim["id"]: claim["expected_verdict"] for claim in dataset["claims"]}
+
+    def handler(_request, _label):
+        return json.dumps({"verdicts": [
+            {"statement_id": claim_id, "verdict": verdict, "rationale": "scripted test verdict"}
+            for claim_id, verdict in expected.items()
+        ]})
+
+    fakes.CHAT_HANDLERS["claim-evaluation"] = handler
+    registry.create("claim-evaluation", "fake_chat", {"label": "test", "script": "claim-evaluation"}, provider_id="claim-evaluation")
+    registry.set_route(RouteConfig(task=Task.VERIFICATION, provider_ids=["claim-evaluation"]))
+    report = await evaluate_claims(CitationValidator(db, router), dataset)
+
+    assert report["metrics"]["claims"] == len(dataset["claims"])
+    assert report["metrics"]["verdicts_returned"] == len(dataset["claims"])
+    assert report["metrics"]["accuracy_on_returned"] == 1.0
+    assert report["metrics"]["macro_f1_on_returned"] == 1.0
+    assert all(claim["actual_verdict"] == claim["expected_verdict"] for claim in report["claims"])
+
+    output = save_evaluation_report(report, tmp_path / "claims.json")
+    saved = json.loads(output.read_text(encoding="utf-8"))
+    assert saved["claims"] == report["claims"] and saved["metrics"] == report["metrics"]
 
 
 @pytest.mark.parametrize(

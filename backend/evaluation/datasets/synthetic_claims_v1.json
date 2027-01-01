@@ -1,0 +1,32 @@
+{
+  "name": "OmniResearch synthetic citation-faithfulness claims",
+  "version": 1,
+  "description": "Human-labeled claim/evidence pairs from synthetic test PDFs. Labels judge support by the provided excerpt, not real-world truth.",
+  "claims": [
+    {"id": "C001", "claim": "Four-bit group-wise quantization reduces weight memory from 26.0 GB to 7.4 GB.", "context": "Four-bit group-wise quantization (group size 128) reduces weight memory from 26.0 GB to 7.4 GB while increasing WikiText-2 perplexity from 5.09 to 5.31.", "expected_verdict": "supported"},
+    {"id": "C002", "claim": "The reported INT4 WikiText-2 perplexity is 5.31.", "context": "Four-bit group-wise quantization (group size 128) reduces weight memory from 26.0 GB to 7.4 GB while increasing WikiText-2 perplexity from 5.09 to 5.31.", "expected_verdict": "supported"},
+    {"id": "C003", "claim": "INT3 quantization has a reported perplexity of 6.12.", "context": "Three-bit quantization saves further memory but degrades perplexity to 6.12.", "expected_verdict": "supported"},
+    {"id": "C004", "claim": "The calibration set contained 128 sequences of 2048 tokens.", "context": "Weights are quantized per output channel in groups of 128 using a calibration set of 128 sequences of 2048 tokens.", "expected_verdict": "supported"},
+    {"id": "C005", "claim": "Scales are stored in FP16.", "context": "Weights are quantized per output channel in groups of 128 using a calibration set of 128 sequences of 2048 tokens. Scales are stored in FP16.", "expected_verdict": "supported"},
+    {"id": "C006", "claim": "The INT4 result used an RTX 4090 with 24 GB of VRAM.", "context": "Table 1 reports memory and quality for the 13B model on an RTX 4090 (24 GB), batch size 1, sequence length 2048.", "expected_verdict": "supported"},
+    {"id": "C007", "claim": "The INT4 configuration decoded at 61.7 tokens per second.", "context": "Precision | Weight memory (GB) | WikiText-2 PPL | Decode tokens/s; INT4 g128 (W4A16) | 7.4 | 5.31 | 61.7", "expected_verdict": "supported"},
+    {"id": "C008", "claim": "Quantization reduces KV-cache memory.", "context": "Quantization does not reduce KV-cache memory, which dominates at long context lengths; KV-cache compression is complementary.", "expected_verdict": "not_supported"},
+    {"id": "C009", "claim": "INT4 quantization reduced weight memory to 3.1 GB.", "context": "INT4 g128 (W4A16) | 7.4 GB | 5.31 | 61.7", "expected_verdict": "not_supported"},
+    {"id": "C010", "claim": "The experiment measured downstream task accuracy.", "context": "We did not evaluate downstream task accuracy, so perplexity may understate quality loss.", "expected_verdict": "not_supported"},
+    {"id": "C011", "claim": "Continuous batching improved throughput by 23x compared with static batching.", "context": "Combined with continuous (iteration-level) batching, serving throughput increases by 23x relative to static batching on the same A100 40 GB GPU.", "expected_verdict": "supported"},
+    {"id": "C012", "claim": "Paging the KV cache into 16-token blocks reduces memory waste to under 4%.", "context": "Paging the KV cache into fixed blocks of 16 tokens reduces waste to under 4%.", "expected_verdict": "supported"},
+    {"id": "C013", "claim": "A 2048-token sequence needs about 1.6 GB of KV cache for the described model.", "context": "For a 13B model with 40 layers and hidden size 5120, the KV cache needs about 0.8 MB per token in FP16, so a 2048-token sequence needs about 1.6 GB.", "expected_verdict": "supported"},
+    {"id": "C014", "claim": "Paged attention adds roughly 3% to 5% kernel latency.", "context": "Paging adds an indirection in the attention kernel, costing roughly 3% to 5% kernel latency.", "expected_verdict": "supported"},
+    {"id": "C015", "claim": "The reported paged-cache run used a maximum batch size of 96.", "context": "Configuration | KV memory waste | Throughput (req/s) | Max batch; Continuous + paged KV | 3.8% | 23.0 | 96", "expected_verdict": "supported"},
+    {"id": "C016", "claim": "Paged KV-cache blocks cannot be shared between sequences.", "context": "Blocks can be shared between sequences for parallel sampling, with copy-on-write.", "expected_verdict": "not_supported"},
+    {"id": "C017", "claim": "The evaluated paging result was measured across multiple GPUs.", "context": "Results are for a single GPU.", "expected_verdict": "not_supported"},
+    {"id": "C018", "claim": "Continuous batching can improve throughput, and the gain is always 23x.", "context": "A separate benchmark found continuous batching improves throughput by only 8x over static batching, because the evaluated workload had uniform output lengths.", "expected_verdict": "partially_supported"},
+    {"id": "C019", "claim": "The report attributes a 2.4x gain to a fused attention kernel at sequence length 4096.", "context": "On our A100 test the fused kernel reached a 2.4x speedup over the unfused baseline at sequence length 4096.", "expected_verdict": "supported"},
+    {"id": "C020", "claim": "IO-aware tiling keeps attention blocks in on-chip SRAM.", "context": "IO-aware tiling keeps attention blocks in on-chip SRAM and avoids writing the full attention matrix to HBM.", "expected_verdict": "supported"},
+    {"id": "C021", "claim": "The fused attention kernel made attention memory linear in sequence length.", "context": "The fused kernel reached a 2.4x speedup over the unfused baseline at sequence length 4096, and attention memory became linear in sequence length.", "expected_verdict": "supported"},
+    {"id": "C022", "claim": "The scanned memo reports a 2.4x speedup.", "context": "Scanned memo: fused attention kernels reached a 2.4x speedup over the unfused baseline at sequence length 4096.", "expected_verdict": "supported"},
+    {"id": "C023", "claim": "The attention result used an H100 GPU.", "context": "On our A100 test the fused kernel reached a 2.4x speedup over the unfused baseline at sequence length 4096.", "expected_verdict": "not_supported"},
+    {"id": "C024", "claim": "The source compares fused and unfused attention performance.", "context": "On our A100 test the fused kernel reached a 2.4x speedup over the unfused baseline at sequence length 4096.", "expected_verdict": "supported"},
+    {"id": "C025", "claim": "The attention benchmark reports lower GPU energy use.", "context": "On our A100 test the fused kernel reached a 2.4x speedup over the unfused baseline at sequence length 4096.", "expected_verdict": "cannot_judge"}
+  ]
+}
