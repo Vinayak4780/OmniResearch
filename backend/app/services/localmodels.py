@@ -164,6 +164,29 @@ class LocalModelService:
                         continue  # keep the list readable: server detector pairs with the server recognizer
                     kinds["ocr"].append({"id": f"{det}+{rec}", "description": f"{lang} · {ddesc}", "language": lang,
                                          "size_gb": round(dsize + (0.08 if "server" in rec else 0.01), 3), "source": "catalog"})
+        for kind in KINDS:
+            known = {item["id"] for item in kinds[kind]}
+            for model, spec in (custom.get(kind) or {}).items():
+                if model not in known:
+                    item = {
+                        "id": model,
+                        "description": spec.get("description", "Custom Hugging Face model"),
+                        "size_gb": spec.get("size_gb"),
+                        "source": "custom",
+                    }
+                    if kind == "embedding":
+                        item["dims"] = spec.get("dim")
+                    kinds[kind].append(item)
+                    known.add(model)
+            for model in installed.get(kind) or []:
+                if model not in known:
+                    kinds[kind].append({
+                        "id": model,
+                        "description": "Installed local model",
+                        "size_gb": None,
+                        "source": "catalog",
+                    })
+                    known.add(model)
         for kind, items in kinds.items():
             for it in items:
                 it["installed"] = it["id"] in (installed.get(kind) or []) or (kind == "ocr" and self._ocr_installed(it["id"]))
@@ -255,6 +278,8 @@ class LocalModelService:
     async def install(self, kind: str, model: str, repo: str | None = None) -> dict[str, Any]:
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {KINDS}")
+        if kind == "ocr" and not re.fullmatch(r"PP-OCRv5_(mobile|server)_det\+[a-z_]*PP-OCRv5_(mobile|server)_rec", model):
+            raise ValueError("OCR models must be a PP-OCRv5 detector + recognizer pair")
         if not self.available()[kind]:
             raise ValueError("The local model runtime is not installed on the server (pip install -r requirements-ml.txt)")
         running = next((j for j in self.jobs.values() if j["kind"] == kind and j["model"] == model and j["status"] in ("downloading", "loading")), None)
@@ -262,8 +287,6 @@ class LocalModelService:
             return self._job_view(running)
         expected_gb = None
         if kind == "ocr":
-            if not re.fullmatch(r"PP-OCRv5_(mobile|server)_det\+[a-z_]*PP-OCRv5_(mobile|server)_rec", model):
-                raise ValueError("OCR models must be a PP-OCRv5 detector + recognizer pair")
             expected_gb = next((m["size_gb"] for m in self.catalog()["kinds"]["ocr"] if m["id"] == model), 0.02)
         else:
             known = {m["id"]: m for m in self.catalog()["kinds"][kind]}
