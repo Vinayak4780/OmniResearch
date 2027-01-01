@@ -197,6 +197,37 @@ backend/tests/data/     synthetic test PDFs and their generator (make_corpus.py)
 Grep check for the architectural rule: no module under `agents/`, `services/` or `api/` imports a vendor SDK or names a
 vendor endpoint; vendor wire formats exist only inside `providers/*` adapters.
 
+## Resume-ready project highlights
+
+Use or adapt these claims; they describe implemented scope, not unmeasured outcomes:
+
+- Built a local-first research application with a 14-node LangGraph workflow,
+  parallel local-document and web-research branches, bounded follow-up retrieval,
+  and SQLite checkpointing for job recovery.
+- Implemented hybrid retrieval combining dense vectors and BM25 with Reciprocal
+  Rank Fusion, optional provider-routed reranking, and guarded embedding-index
+  migration with rollback.
+- Implemented deterministic citation checks for evidence provenance, source
+  excerpts and claim numbers, plus optional model-based semantic verdicts.
+  Semantic verification is a model judgment, not proof.
+- Implemented web search and page extraction paths; live web research has not
+  been run, so present this as implemented, not live-validated.
+- Added Dockerfile and Docker Compose deployment configuration. The documented
+  local setup is the tested path; the Docker image has not been built on the
+  development machine.
+- Test snapshot reported for this checkout: 82 backend tests passed and 5 were
+  skipped before the latest graph-topology test was added. The 14-node graph
+  count is checked in [`backend/tests/test_evaluation.py`](backend/tests/test_evaluation.py);
+  investigation, retrieval and citation behavior also have automated tests in
+  [`backend/tests/test_agent.py`](backend/tests/test_agent.py) and
+  [`backend/tests/test_ingestion_retrieval.py`](backend/tests/test_ingestion_retrieval.py).
+  The 12-query retrieval benchmark uses three synthetic PDFs and fake providers;
+  it is not evidence of real-corpus retrieval quality or faithfulness.
+
+Do not claim 0.83 faithfulness, 90% verified claims, a 50-question evaluation,
+large-scale ingestion throughput, or Promptfoo attack rates without a reproducible
+dataset, harness and saved results.
+
 ### Ingestion
 
 1. Validate (PDF magic, readable, not encrypted, size/page limits), hash (SHA-256 → idempotent re-uploads), store atomically.
