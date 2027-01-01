@@ -9,3 +9,4 @@ frontend/dist/
 .env
 providers.json
 ml-install.log
+docs/
